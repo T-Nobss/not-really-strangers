@@ -85,15 +85,31 @@ describe('broadcast', () => {
     const pub = toPublic('ABC234', 3, state);
     await broadcastState(pub);
     expect(calls[0].url.href).toBe(`${URL_}/realtime/v1/api/broadcast`);
-    expect(calls[0].headers.get('authorization')).toBe('Bearer service-key');
+    // A new-format secret key goes only in `apikey`, never as a Bearer token.
+    expect(calls[0].headers.get('apikey')).toBe('service-key');
+    expect(calls[0].headers.get('authorization')).toBeNull();
     expect(calls[0].body).toEqual({ messages: [{ topic: 'room:ABC234', event: 'state', payload: pub, private: false }] });
     expect(JSON.stringify(calls[0].body)).not.toContain('tokenHash');
+  });
+
+  it('also sends a legacy service_role JWT as a Bearer token, and reads SUPABASE_SECRET_KEY', async () => {
+    const { f, calls } = fakeFetch(() => ({ status: 202 }));
+    vi.stubGlobal('fetch', f);
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', URL_);
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'eyJhbGciOi.legacy.jwt');
+    await broadcastState(toPublic('ABC234', 3, state));
+    expect(calls[0].headers.get('authorization')).toBe('Bearer eyJhbGciOi.legacy.jwt');
+    vi.stubEnv('SUPABASE_SECRET_KEY', 'sb_secret_xyz');
+    await broadcastState(toPublic('ABC234', 3, state));
+    expect(calls[1].headers.get('apikey')).toBe('sb_secret_xyz');
+    expect(calls[1].headers.get('authorization')).toBeNull();
   });
 
   it('is a no-op without Supabase env', async () => {
     const { f, calls } = fakeFetch(() => ({ status: 202 }));
     vi.stubGlobal('fetch', f);
     vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', '');
+    vi.stubEnv('SUPABASE_URL', '');
     await broadcastState(toPublic('ABC234', 3, state));
     expect(calls).toHaveLength(0);
   });

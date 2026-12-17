@@ -1,6 +1,7 @@
 import 'server-only';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { RoomState, Seat } from '@/lib/game';
+import { serviceKey, supabaseUrl } from './env';
 
 export type RoomRow = {
   code: string;
@@ -154,16 +155,16 @@ export function createSupabaseStore(url: string, serviceKey: string, fetchImpl?:
 const g = globalThis as unknown as { __nrsStore?: RoomStore };
 
 export function supabaseConfigured(): boolean {
-  return !!(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
+  return !!(supabaseUrl() && serviceKey());
 }
 
 export function getStore(): RoomStore {
   if (g.__nrsStore) return g.__nrsStore;
   if (supabaseConfigured()) {
-    g.__nrsStore = createSupabaseStore(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
+    g.__nrsStore = createSupabaseStore(supabaseUrl()!, serviceKey()!);
   } else {
     if (process.env.VERCEL) {
-      throw new Error('Supabase env vars are missing. Set NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.');
+      throw new Error('Supabase env vars are missing. Set NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SECRET_KEY (or SUPABASE_SERVICE_ROLE_KEY).');
     }
     g.__nrsStore = new MemoryStore();
   }

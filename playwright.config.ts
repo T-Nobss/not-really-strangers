@@ -27,6 +27,10 @@ export default defineConfig({
         url: `http://localhost:${PORT}`,
         reuseExistingServer: !process.env.CI,
         timeout: 240_000,
-        env: { NEXT_PUBLIC_SUPABASE_URL: '', NEXT_PUBLIC_SUPABASE_ANON_KEY: '', SUPABASE_SERVICE_ROLE_KEY: '' },
+        env: {
+          // Force the in-memory store, whatever is in .env.local.
+          NEXT_PUBLIC_SUPABASE_URL: '', SUPABASE_URL: '', NEXT_PUBLIC_SUPABASE_ANON_KEY: '',
+          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: '', SUPABASE_SERVICE_ROLE_KEY: '', SUPABASE_SECRET_KEY: '',
+        },
       },
 });

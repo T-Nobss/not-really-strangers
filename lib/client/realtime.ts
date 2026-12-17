@@ -11,7 +11,8 @@ type Opts = {
 };
 
 const URL_ = process.env.NEXT_PUBLIC_SUPABASE_URL;
-const ANON = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+// Publishable key (sb_publishable_...) or legacy anon key; both are safe to expose.
+const ANON = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
 /**
  * Keeps a room in sync.
