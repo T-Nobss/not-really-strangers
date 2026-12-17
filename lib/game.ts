@@ -18,7 +18,14 @@ export function seededRng(seed: number): Rng {
   };
 }
 
-export type Card = { t: string; wc: boolean };
+export type Card = {
+  t: string;
+  wc: boolean;
+  /** The "write your own" prompt card. */
+  write?: true;
+  /** A question a player wrote: that player asks it. */
+  by?: Seat;
+};
 export type Seat = 0 | 1;
 export type Phase = 'lobby' | 'roundIntro' | 'card' | 'roundEnd' | 'ended';
 
@@ -42,7 +49,16 @@ export type RoomState = {
   rematch: string | null;
   /** Which of the three rounds to play (0-2), in order; the closing always follows. Absent = all three. */
   rounds?: number[];
+  /** Include the "write your own" wildcard. */
+  customWildcard?: boolean;
+  /** Which round gets the write-your-own card (chosen at start), or null. */
+  writeRound?: number | null;
+  /** Questions typed on the current write-your-own card, per seat: null = not yet, '' = skipped. Server-only. */
+  written?: [string | null, string | null];
 };
+
+export const WRITE_PROMPT = 'You can each create one question to ask the other.';
+export const MAX_QUESTION_LENGTH = 200;
 
 export const PASSES_PER_ROUND = 2;
 export const CLOSING_ROUND = 3;
@@ -121,6 +137,7 @@ export function newGameState(
   length: GameLength,
   players: [Player, Player | null],
   rounds: number[] = ALL_ROUNDS,
+  opts: { customWildcard?: boolean } = {},
 ): RoomState {
   const chosen = normalizeRounds(rounds);
   return {
@@ -128,6 +145,9 @@ export function newGameState(
     length,
     players,
     rounds: chosen,
+    customWildcard: !!opts.customWildcard,
+    writeRound: null,
+    written: [null, null],
     round: chosen[0],
     deck: [],
     idx: 0,
@@ -149,10 +169,11 @@ export type Action =
   | { type: 'next'; idx?: number }
   | { type: 'pass'; idx?: number }
   | { type: 'keep'; idx?: number }
-  | { type: 'nextRound'; round?: number };
+  | { type: 'nextRound'; round?: number }
+  | { type: 'write'; idx?: number; text?: string; skip?: boolean };
 
 export type ActionType = Action['type'];
-export const ACTION_TYPES: ActionType[] = ['start', 'startRound', 'flip', 'done', 'next', 'pass', 'keep', 'nextRound'];
+export const ACTION_TYPES: ActionType[] = ['start', 'startRound', 'flip', 'done', 'next', 'pass', 'keep', 'nextRound', 'write'];
 
 export type ApplyResult =
   | { ok: true; state: RoomState; changed: boolean }
@@ -171,16 +192,38 @@ export function currentCard(s: RoomState): Card | null {
   return s.phase === 'card' ? s.deck[s.idx] ?? null : null;
 }
 
+/** Who asks the current card: its author for a written question, otherwise whoever's turn it is. */
+export function asker(s: RoomState): Seat {
+  return currentCard(s)?.by ?? s.turn;
+}
+
 export function answerer(s: RoomState): Seat {
-  return (1 - s.turn) as Seat;
+  return (1 - asker(s)) as Seat;
+}
+
+/** Trim, strip control characters, collapse whitespace, cap the length. Empty -> null. */
+export function sanitizeQuestion(input: unknown): string | null {
+  if (typeof input !== 'string') return null;
+  const cleaned = input
+    .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u2028-\u202E\u2066-\u2069\uFEFF]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const capped = Array.from(cleaned).slice(0, MAX_QUESTION_LENGTH).join('').trim();
+  return capped || null;
 }
 
 function startRound(s: RoomState, round: number, rng: Rng): RoomState {
+  const deck = buildDeck(round, s.length, rng);
+  if (s.writeRound === round) {
+    // Never the first card, so there's at least one ordinary card before it.
+    deck.splice(1 + Math.floor(rng() * deck.length), 0, { t: WRITE_PROMPT, wc: true, write: true });
+  }
   return {
     ...s,
     phase: 'roundIntro',
     round,
-    deck: buildDeck(round, s.length, rng),
+    deck,
+    written: [null, null],
     idx: 0,
     cardState: 'facedown',
     answererDone: false,
@@ -215,7 +258,9 @@ export function applyAction(
       if (!local && seat !== 0) return fail('not_host');
       if (!s.players[1]) return fail('waiting_for_player');
       const turn: Seat = rng() < 0.5 ? 0 : 1;
-      return ok({ ...startRound(s, stagesOf(s.rounds)[0], rng), turn, kept: [], discarded: [] });
+      const chosen = normalizeRounds(s.rounds);
+      const writeRound = s.customWildcard ? chosen[Math.floor(rng() * chosen.length)] : null;
+      return ok({ ...startRound({ ...s, writeRound }, stagesOf(s.rounds)[0], rng), turn, kept: [], discarded: [] });
     }
 
     case 'startRound': {
@@ -240,7 +285,7 @@ export function applyAction(
       if (staleIdx) return noop(s);
       if (s.cardState === 'revealed') return noop(s);
       const card = s.deck[s.idx];
-      if (!local && !card.wc && seat !== s.turn) return fail('not_your_turn');
+      if (!local && !card.wc && seat !== asker(s)) return fail('not_your_turn');
       return ok({ ...s, cardState: 'revealed' });
     }
 
@@ -260,8 +305,10 @@ export function applyAction(
       if (staleIdx) return noop(s);
       const card = s.deck[s.idx];
       if (s.cardState !== 'revealed') return fail('not_revealed');
+      if (card.write) return fail('write_pending'); // moves on by itself once both have written
       if (!local && !card.wc && !s.answererDone) return fail('answerer_not_done');
-      const turn = card.wc ? s.turn : answerer(s);
+      // Wildcards and written questions don't use up a turn.
+      const turn = card.wc || card.by !== undefined ? s.turn : ((1 - s.turn) as Seat);
       return ok(advance(s, s.deck, s.idx + 1, turn));
     }
 
@@ -271,7 +318,7 @@ export function applyAction(
       const card = s.deck[s.idx];
       if (card.wc) {
         // "Skip": either player, unlimited, no turn change, no replacement.
-        return ok(advance(s, s.deck, s.idx + 1, s.turn));
+        return ok(advance({ ...s, written: [null, null] }, s.deck, s.idx + 1, s.turn));
       }
       if (s.cardState !== 'revealed') return fail('not_revealed');
       const who = answerer(s);
@@ -279,10 +326,14 @@ export function applyAction(
       if (s.passes[who] <= 0) return fail('no_passes');
       const passes: [number, number] = [...s.passes];
       passes[who] -= 1;
-      const discarded = [...s.discarded, card.t];
-      // Discard the card; pad the deck from the round's unused pool so the round keeps its length.
       const deck = s.deck.slice();
       deck.splice(s.idx, 1);
+      if (card.by !== undefined) {
+        // A written question: just drop it (nothing to pad, nothing to redraw).
+        return ok(advance({ ...s, passes }, deck, s.idx, s.turn));
+      }
+      const discarded = [...s.discarded, card.t];
+      // Discard the card; pad the deck from the round's unused pool so the round keeps its length.
       const inDeck = new Set(deck.map((c) => c.t));
       const unused = questionPool(s.round).filter((q) => !inDeck.has(q) && !discarded.includes(q));
       if (unused.length > 0) deck.push({ t: unused[Math.floor(rng() * unused.length)], wc: false });
@@ -298,13 +349,43 @@ export function applyAction(
       const kept = s.kept.includes(t) ? s.kept.filter((k) => k !== t) : [...s.kept, t];
       return ok({ ...s, kept });
     }
+
+    case 'write': {
+      if (s.phase !== 'card') return s.phase === 'roundEnd' || s.phase === 'ended' ? noop(s) : fail('wrong_phase');
+      if (staleIdx) return noop(s); // already moved on
+      const card = s.deck[s.idx];
+      if (!card.write) return fail('not_write_card');
+      if (s.cardState !== 'revealed') return fail('not_revealed');
+      const text = action.skip ? '' : sanitizeQuestion(action.text);
+      if (text === null) return fail('empty_question');
+      const written: [string | null, string | null] = [...(s.written ?? [null, null])];
+      if (written[seat] === text) return noop(s);
+      written[seat] = text;
+      if (written[0] === null || written[1] === null) return ok({ ...s, written });
+      // Both are in: the written questions come next, the current asker's first.
+      const order: Seat[] = [s.turn, (1 - s.turn) as Seat];
+      const cards: Card[] = order.filter((who) => written[who]).map((who) => ({ t: written[who]!, wc: false, by: who }));
+      const deck = s.deck.slice();
+      deck.splice(s.idx + 1, 0, ...cards);
+      return ok(advance({ ...s, written: [null, null] }, deck, s.idx + 1, s.turn));
+    }
   }
 }
 
 function publicCard(s: RoomState): Card | null {
   const c = currentCard(s);
   if (!c) return null;
-  return s.cardState === 'revealed' ? c : { t: '', wc: c.wc };
+  return s.cardState === 'revealed' ? c : { ...c, t: '' };
+}
+
+export type WriteStatus = 'pending' | 'done' | 'skipped';
+
+/** On a write-your-own card: who has written (never what). */
+function writingStatus(s: RoomState): [WriteStatus, WriteStatus] | null {
+  if (!currentCard(s)?.write) return null;
+  const w = s.written ?? [null, null];
+  const st = (v: string | null): WriteStatus => (v === null ? 'pending' : v ? 'done' : 'skipped');
+  return [st(w[0]), st(w[1])];
 }
 
 /* ---------- Public view (what clients are allowed to see) ---------- */
@@ -330,6 +411,9 @@ export type PublicState = {
   rematch: string | null;
   /** The rounds chosen for this game (the closing always follows). */
   rounds: number[];
+  customWildcard: boolean;
+  /** On a write-your-own card: each player's progress (the text stays secret until asked). */
+  writing: [WriteStatus, WriteStatus] | null;
 };
 
 export function toPublic(
@@ -357,5 +441,7 @@ export function toPublic(
     kept: s.kept,
     rematch: s.rematch,
     rounds: normalizeRounds(s.rounds),
+    customWildcard: !!s.customWildcard,
+    writing: writingStatus(s),
   };
 }

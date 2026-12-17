@@ -19,7 +19,7 @@ export default function Landing() {
           <Link href="/create" className="btn btn-primary">
             Create a room
           </Link>
-          <Link href="/play" className="btn btn-secondary">
+          <Link href="/play?new=1" className="btn btn-secondary">
             Pass the phone (one device)
           </Link>
           <ResumeLocal />

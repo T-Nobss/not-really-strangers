@@ -59,13 +59,15 @@ async function insertRoom(state: RoomState): Promise<string> {
 
 /* ---------------- Use cases ---------------- */
 
-export async function createRoom(input: { name?: unknown; length?: unknown; rounds?: unknown }): Promise<Result<{ code: string; token: string; seat: 0; state: PublicState }>> {
+export async function createRoom(input: { name?: unknown; length?: unknown; rounds?: unknown; custom?: unknown }): Promise<Result<{ code: string; token: string; seat: 0; state: PublicState }>> {
   const name = sanitizeName(input.name);
   if (!name) return err('invalid_name');
   const length = (typeof input.length === 'string' && input.length in CARDS_PER_ROUND ? input.length : 'standard') as GameLength;
   const token = randomUUID();
   const now = new Date().toISOString();
-  const state = newGameState(length, [{ name, tokenHash: hashToken(token), lastSeen: now }, null], normalizeRounds(input.rounds));
+  const state = newGameState(length, [{ name, tokenHash: hashToken(token), lastSeen: now }, null], normalizeRounds(input.rounds), {
+    customWildcard: input.custom === true,
+  });
   const code = await insertRoom(state);
   const row = (await getStore().touch(code, 0))!;
   return { ok: true, code, token, seat: 0, state: publicOf(row) };
@@ -125,12 +127,16 @@ export function isAction(type: string): type is ActionType {
  */
 export async function act(
   codeIn: unknown,
-  body: { token?: unknown; version?: unknown; idx?: unknown; round?: unknown },
+  body: { token?: unknown; version?: unknown; idx?: unknown; round?: unknown; text?: unknown; skip?: unknown },
   type: ActionType,
 ): Promise<Result<{ state: PublicState; changed: boolean }>> {
   const action = { type } as Action;
   if (typeof body.idx === 'number' && Number.isInteger(body.idx)) (action as { idx?: number }).idx = body.idx;
   if (typeof body.round === 'number' && Number.isInteger(body.round)) (action as { round?: number }).round = body.round;
+  if (type === 'write') {
+    if (typeof body.text === 'string') (action as { text?: string }).text = body.text;
+    if (body.skip === true) (action as { skip?: boolean }).skip = true;
+  }
 
   for (let attempt = 0; attempt < 3; attempt++) {
     const l = await load(codeIn);
@@ -171,7 +177,9 @@ export async function rematch(codeIn: unknown, token: unknown): Promise<Result<{
     }
     const now = new Date().toISOString();
     const [a, b] = row.state.players;
-    const fresh = newGameState(row.state.length, [{ ...a, lastSeen: now }, b ? { ...b, lastSeen: now } : null], normalizeRounds(row.state.rounds));
+    const fresh = newGameState(row.state.length, [{ ...a, lastSeen: now }, b ? { ...b, lastSeen: now } : null], normalizeRounds(row.state.rounds), {
+      customWildcard: !!row.state.customWildcard,
+    });
     const code = await insertRoom(fresh);
     const updated = await getStore().update(row.code, row.version, { ...row.state, rematch: code });
     if (!updated) continue; // the other player probably created one first; use theirs

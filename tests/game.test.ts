@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CARDS_PER_ROUND, FINALE, ROUNDS, type GameLength } from '@/content/questions';
 import {
-  applyAction, buildDeck, newGameState, nextStage, normalizeRounds, roundInfo, seededRng, toPublic,
+  applyAction, buildDeck, newGameState, nextStage, normalizeRounds, roundInfo, sanitizeQuestion, seededRng, toPublic, WRITE_PROMPT,
   type Action, type RoomState, type Seat,
 } from '@/lib/game';
 
@@ -309,3 +309,118 @@ describe('choosing rounds', () => {
     expect(nextStage(0, s.rounds)).toBe(1);
   });
 });
+
+describe('write-your-own wildcard', () => {
+  /** A game sitting on a revealed write card in round 1. */
+  function onWriteCard(seed = 3) {
+    let s = newGameState('short', [P('Sam'), P('Alex')], [0], { customWildcard: true });
+    s = must(s, 0, { type: 'start' }, seed);
+    s = must(s, 0, { type: 'startRound' });
+    const i = s.deck.findIndex((c) => c.write);
+    s = { ...s, idx: i };
+    return must(s, 1, { type: 'flip', idx: i });
+  }
+
+  it('is placed once, in a chosen round, never first; absent when turned off', () => {
+    for (let seed = 0; seed < 40; seed++) {
+      let s = newGameState('short', [P('A'), P('B')], [1, 2], { customWildcard: true });
+      s = must(s, 0, { type: 'start' }, seed);
+      expect([1, 2]).toContain(s.writeRound);
+      const decks = [s.deck];
+      if (s.writeRound === 2) {
+        s = { ...s, phase: 'roundEnd' };
+        s = must(s, 0, { type: 'nextRound', round: 1 }, seed);
+        decks.push(s.deck);
+      }
+      const writes = decks.flat().filter((c) => c.write);
+      expect(writes).toHaveLength(1);
+      expect(decks.at(-1)![0].write).toBeUndefined();
+    }
+    const off = must(newGameState('short', [P('A'), P('B')]), 0, { type: 'start' });
+    expect(off.deck.some((c) => c.write)).toBe(false);
+  });
+
+  it('collects one question per player, hides them until asked, then deals them next', () => {
+    let s = onWriteCard();
+    const idx = s.idx;
+    const asker = s.turn;
+    expect(applyAction(s, 0, { type: 'next', idx }, seededRng(1))).toEqual({ ok: false, error: 'write_pending' });
+    s = must(s, 0, { type: 'write', idx, text: '  What is   your secret talent? ' });
+    // Waiting for the other player: the text is not public, only the status.
+    const pub = toPublic('X', 1, s);
+    expect(pub.writing).toEqual(['done', 'pending']);
+    expect(JSON.stringify(pub)).not.toContain('secret talent');
+    s = must(s, 1, { type: 'write', idx, text: 'Where should we go next?' });
+    // Both in: the written cards are next, the current asker's first, then the game goes on.
+    expect(s.idx).toBe(idx + 1);
+    const first = s.deck[idx + 1];
+    const second = s.deck[idx + 2];
+    expect(first.by).toBe(asker);
+    expect([first.t, second.t].sort()).toEqual(['What is your secret talent?', 'Where should we go next?']);
+    expect(s.written).toEqual([null, null]);
+    expect(s.turn).toBe(asker);
+  });
+
+  it('written questions are asked by their author and do not use up a turn', () => {
+    let s = onWriteCard();
+    const turnBefore = s.turn;
+    s = must(s, 0, { type: 'write', idx: s.idx, text: 'Q from Sam?' });
+    s = must(s, 1, { type: 'write', idx: s.idx, text: 'Q from Alex?' });
+    for (let k = 0; k < 2; k++) {
+      const card = s.deck[s.idx];
+      const author = card.by!;
+      expect(applyAction(s, (1 - author) as Seat, { type: 'flip', idx: s.idx }, seededRng(1))).toEqual({ ok: false, error: 'not_your_turn' });
+      s = must(s, author, { type: 'flip', idx: s.idx });
+      s = must(s, (1 - author) as Seat, { type: 'done', idx: s.idx });
+      s = must(s, author, { type: 'next', idx: s.idx });
+    }
+    expect(s.turn).toBe(turnBefore);
+  });
+
+  it('skipping: one skip deals only the other card; two skips deal none', () => {
+    let s = onWriteCard();
+    const len = s.deck.length;
+    s = must(s, 0, { type: 'write', idx: s.idx, skip: true });
+    expect(toPublic('X', 1, s).writing).toEqual(['skipped', 'pending']);
+    s = must(s, 1, { type: 'write', idx: s.idx, text: 'Only mine?' });
+    expect(s.deck).toHaveLength(len + 1);
+    expect(s.deck[s.idx]).toEqual({ t: 'Only mine?', wc: false, by: 1 });
+
+    let t = onWriteCard();
+    const tl = t.deck.length;
+    t = must(t, 0, { type: 'write', idx: t.idx, skip: true });
+    t = must(t, 1, { type: 'write', idx: t.idx, skip: true });
+    expect(t.deck).toHaveLength(tl);
+  });
+
+  it('rejects empty questions, caps length, and ignores late duplicates', () => {
+    const s = onWriteCard();
+    expect(applyAction(s, 0, { type: 'write', idx: s.idx, text: '   ' }, seededRng(1))).toEqual({ ok: false, error: 'empty_question' });
+    expect(sanitizeQuestion('a'.repeat(500))).toHaveLength(200);
+    expect(sanitizeQuestion('hi\u0000\nthere')).toBe('hi there');
+    const done = must(must(s, 0, { type: 'write', idx: s.idx, text: 'A?' }), 1, { type: 'write', idx: s.idx, text: 'B?' });
+    expect(applyAction(done, 0, { type: 'write', idx: s.idx, text: 'A?' }, seededRng(1))).toMatchObject({ ok: true, changed: false });
+  });
+
+  it('passing a written question costs the answerer a pass and is not replaced', () => {
+    let s = onWriteCard();
+    s = must(s, 0, { type: 'write', idx: s.idx, text: 'Q0?' });
+    s = must(s, 1, { type: 'write', idx: s.idx, text: 'Q1?' });
+    const card = s.deck[s.idx];
+    const len = s.deck.length;
+    s = must(s, card.by!, { type: 'flip', idx: s.idx });
+    const ans = (1 - card.by!) as Seat;
+    s = must(s, ans, { type: 'pass', idx: s.idx });
+    expect(s.passes[ans]).toBe(1);
+    expect(s.deck).toHaveLength(len - 1);
+    expect(s.deck.map((c) => c.t)).not.toContain(card.t);
+  });
+
+  it('works on one phone: local writes go to whoever has not written', () => {
+    const s = onWriteCard();
+    const r = applyAction(s, s.turn, { type: 'write', idx: s.idx, text: 'Mine?' }, seededRng(1), { local: true });
+    expect(r.ok && toPublic('X', 1, r.state).writing![s.turn]).toBe('done');
+    expect(s.deck[s.idx].t).toBe(WRITE_PROMPT);
+  });
+});
+

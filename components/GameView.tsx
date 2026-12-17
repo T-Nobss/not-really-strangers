@@ -1,9 +1,15 @@
 'use client';
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { CLOSING_ROUND, nextStage, PASSES_PER_ROUND, roundInfo, type ActionType, type PublicState, type Seat } from '@/lib/game';
+import {
+  CLOSING_ROUND, MAX_QUESTION_LENGTH, nextStage, PASSES_PER_ROUND, roundInfo,
+  type ActionType, type PublicState, type Seat,
+} from '@/lib/game';
 
 export type Mode = 'online' | 'local';
+
+/** Extra data some actions carry (the write-your-own card). */
+export type ActionExtra = { text?: string; skip?: boolean };
 
 type Props = {
   s: PublicState;
@@ -12,7 +18,7 @@ type Props = {
   me?: Seat;
   /** The action currently awaiting a server response (its button is disabled). */
   busy: ActionType | 'rematch' | null;
-  onAction: (t: ActionType) => void;
+  onAction: (t: ActionType, extra?: ActionExtra) => void;
   onLeave: () => void;
   onPlayAgain: () => void;
   /** Presence indicator, banners, etc. */
@@ -73,7 +79,8 @@ function RoundIntro({ s, busy, onAction, status, onLeave }: Props) {
 function CardScreen({ s, mode, me, busy, onAction, onLeave, status, names }: Props & { names: readonly [string, string] }) {
   const card = s.card!;
   const info = roundInfo(s.round, s.rounds);
-  const asker = s.turn;
+  // A written question is asked by its author; otherwise by whoever's turn it is.
+  const asker: Seat = card.by ?? s.turn;
   const answerer = (1 - asker) as Seat;
   const online = mode === 'online';
   const revealed = s.cardState === 'revealed';
@@ -86,7 +93,10 @@ function CardScreen({ s, mode, me, busy, onAction, onLeave, status, names }: Pro
 
   let turnLine: ReactNode;
   let hint: ReactNode = null;
-  if (card.wc) {
+  if (card.write) {
+    turnLine = <strong>Wildcard: write your own</strong>;
+    hint = revealed ? 'Each of you writes one question' : 'Tap the card to reveal';
+  } else if (card.wc) {
     turnLine = <strong>Wildcard: for both of you</strong>;
   } else {
     turnLine = (
@@ -96,6 +106,7 @@ function CardScreen({ s, mode, me, busy, onAction, onLeave, status, names }: Pro
     );
     if (isAsker) hint = revealed ? 'Read it out loud' : 'You’re asking. Tap the card to draw.';
     if (isAnswerer) hint = revealed ? 'You’re answering' : `Waiting for ${names[asker]} to draw…`;
+    if (card.by !== undefined && !hint) hint = `A question ${names[asker]} wrote`;
   }
 
   // Primary button
@@ -116,7 +127,7 @@ function CardScreen({ s, mode, me, busy, onAction, onLeave, status, names }: Pro
   const passesLeft = s.passes[answerer];
 
   return (
-    <div className="game">
+    <div className={`game${revealed && card.write ? ' writing' : ''}`}>
       <header className="topbar">
         <div className="topbar-row">
           <h1 className="topbar-title">{info.name}</h1>
@@ -138,6 +149,8 @@ function CardScreen({ s, mode, me, busy, onAction, onLeave, status, names }: Pro
         key={`${s.round}-${s.idx}-${s.passes[0]}-${s.passes[1]}`}
         text={card.t}
         wc={card.wc}
+        tag={card.by !== undefined ? `Written by ${names[card.by]}` : card.write ? 'Write your own' : undefined}
+        small={!!card.write}
         revealed={revealed}
         kept={kept}
         roundLabel={info.name}
@@ -148,6 +161,14 @@ function CardScreen({ s, mode, me, busy, onAction, onLeave, status, names }: Pro
         backLabel={canFlip ? 'Tap to draw' : `${names[asker]} is drawing`}
       />
 
+      {revealed && card.write ? (
+        <div className="controls">
+          <WritePanel s={s} mode={mode} me={me} names={names} busy={busy} onAction={onAction} />
+          <button className="link-btn leave" onClick={onLeave}>
+            Leave game
+          </button>
+        </div>
+      ) : (
       <div className="controls">
         {/* Always rendered (hidden while face-down) so revealing never shifts the layout. */}
         <div className="row" style={revealed ? undefined : { visibility: 'hidden' }} aria-hidden={!revealed}>
@@ -174,13 +195,100 @@ function CardScreen({ s, mode, me, busy, onAction, onLeave, status, names }: Pro
           Leave game
         </button>
       </div>
+      )}
     </div>
+  );
+}
+
+/* ---------- Write-your-own wildcard ---------- */
+
+function WritePanel({ s, mode, me, names, busy, onAction }: Pick<Props, 's' | 'mode' | 'me' | 'busy' | 'onAction'> & { names: readonly [string, string] }) {
+  const writing = s.writing ?? ['pending', 'pending'];
+  const online = mode === 'online';
+  // Online: this phone's player. One phone: whoever hasn't written yet, the asker first.
+  const order: Seat[] = [s.turn, (1 - s.turn) as Seat];
+  const writer: Seat = online ? me! : order.find((x) => writing[x] === 'pending') ?? s.turn;
+  const other = (1 - writer) as Seat;
+  const mine = writing[writer];
+  const sending = busy === 'write';
+
+  const statusOf = (x: Seat) =>
+    writing[x] === 'done' ? '✓ done' : writing[x] === 'skipped' ? 'skipped' : 'writing…';
+
+  if (online && mine !== 'pending') {
+    return (
+      <div className="write-panel" role="status">
+        <p className="write-done">{mine === 'done' ? '✓ Your question is in.' : 'You skipped this one.'}</p>
+        <p className="muted small">
+          Waiting for {names[other]} ({statusOf(other)}). Your questions come up next.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <WriteForm
+      key={writer}
+      label={online ? `Your question for ${names[other]}` : `${names[writer]}, write a question for ${names[other]}`}
+      note={
+        online
+          ? `${names[other]}: ${statusOf(other)}`
+          : writing[other] !== 'pending'
+            ? `${names[other]} is done. Hand the phone to ${names[writer]}.`
+            : `${names[other]}, no peeking. You’re next.`
+      }
+      sending={sending}
+      onSubmit={(text) => onAction('write', { text })}
+      onSkip={() => onAction('write', { skip: true })}
+    />
+  );
+}
+
+function WriteForm(p: { label: string; note: string; sending: boolean; onSubmit: (text: string) => void; onSkip: () => void }) {
+  const [text, setText] = useState('');
+  const left = MAX_QUESTION_LENGTH - Array.from(text).length;
+  return (
+    <form
+      className="write-panel"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (text.trim()) p.onSubmit(text);
+      }}
+    >
+      <label htmlFor="write-q" className="write-label">
+        {p.label}
+      </label>
+      <textarea
+        id="write-q"
+        className="input textarea"
+        rows={2}
+        maxLength={MAX_QUESTION_LENGTH}
+        placeholder="What do you want to ask?"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        aria-describedby="write-note"
+      />
+      <p id="write-note" className="write-meta">
+        <span>{p.note}</span>
+        <span aria-hidden="true">{left}</span>
+      </p>
+      <button className="btn btn-primary" type="submit" disabled={!text.trim() || p.sending}>
+        Add my question
+      </button>
+      <button className="link-btn" type="button" disabled={p.sending} onClick={p.onSkip} style={{ alignSelf: 'center' }}>
+        Skip writing
+      </button>
+    </form>
   );
 }
 
 type CardStageProps = {
   text: string;
   wc: boolean;
+  /** Right-hand label on the card face (e.g. "Written by Sam"). */
+  tag?: string;
+  /** Use the smallest text size (the card is shown smaller). */
+  small?: boolean;
   revealed: boolean;
   kept: boolean;
   roundLabel: string;
@@ -192,7 +300,7 @@ type CardStageProps = {
 };
 
 function CardStage(p: CardStageProps) {
-  const sizeClass = p.text.length > 150 ? 'xlong' : p.text.length > 85 ? 'long' : '';
+  const sizeClass = p.text.length > 150 || p.small ? 'xlong' : p.text.length > 85 ? 'long' : '';
   const faces = (
     <>
       <span className="face face-back" aria-hidden={p.revealed}>
@@ -206,7 +314,7 @@ function CardStage(p: CardStageProps) {
       <span className="face face-front" aria-hidden={!p.revealed}>
         <span className="meta">
           <span>{p.roundLabel}</span>
-          {p.wc && <span className="pill">Wildcard</span>}
+          {p.tag && !p.wc ? <span className="pill pill-soft">{p.tag}</span> : p.wc && <span className="pill">Wildcard</span>}
         </span>
         <span className={`card-text ${sizeClass}`}>
           <span>{p.revealed ? p.text : ''}</span>
@@ -357,7 +465,11 @@ function useAnnouncer(s: PublicState, names: readonly [string, string]): string 
     } else if (s.phase === 'card') {
       if (s.idx !== p.idx) m = cardTurn(s, names);
       else if (s.cardState === 'revealed' && p.cardState !== 'revealed') m = `Card revealed: ${s.card?.t ?? ''}`;
-      else if (s.answererDone && !p.answererDone) m = `${names[1 - s.turn]} is done answering.`;
+      else if (s.answererDone && !p.answererDone) m = `${names[1 - (s.card?.by ?? s.turn)]} is done answering.`;
+      else if (s.writing && p.writing) {
+        const who = ([0, 1] as const).find((i) => s.writing![i] !== 'pending' && p.writing![i] === 'pending');
+        if (who !== undefined) m = s.writing[who] === 'done' ? `${names[who]} added a question.` : `${names[who]} skipped writing.`;
+      }
       else if (s.kept.length !== p.kept.length) m = s.kept.length > p.kept.length ? 'Card kept.' : 'Card un-kept.';
     }
     if (m) setMsg(m);
@@ -366,6 +478,7 @@ function useAnnouncer(s: PublicState, names: readonly [string, string]): string 
 }
 
 function cardTurn(s: PublicState, names: readonly [string, string]): string {
+  if (s.card?.write) return 'Wildcard: each of you writes your own question.';
   if (s.card?.wc) return 'Wildcard, for both of you.';
-  return `${names[s.turn]}’s turn to ask.`;
+  return `${names[s.card?.by ?? s.turn]}’s turn to ask.`;
 }

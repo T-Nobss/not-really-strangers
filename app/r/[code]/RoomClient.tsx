@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { copyText, GameView } from '@/components/GameView';
+import { copyText, GameView, type ActionExtra } from '@/components/GameView';
 import { Shell } from '@/components/Shell';
 import { LENGTH_LABELS } from '@/content/questions';
 import { roundsLabel } from '@/components/RoundsPicker';
@@ -99,14 +99,14 @@ export function RoomClient({ code }: { code: string }) {
   }, [notice]);
 
   const act = useCallback(
-    async (type: ActionType) => {
+    async (type: ActionType, extra?: ActionExtra) => {
       const s = latest.current;
       if (!s || inFlight.current) return;
       inFlight.current = true;
       setBusy(type);
       const intent = { idx: s.idx, round: s.round };
       const send = (version: number) =>
-        api<{ state: PublicState }>(`/api/rooms/${code}/${type}`, { body: { token: token.current, version, ...intent } });
+        api<{ state: PublicState }>(`/api/rooms/${code}/${type}`, { body: { token: token.current, version, ...intent, ...extra } });
       let r = await send(s.version);
       if (!r.ok && r.error === 'stale_version') {
         await refetch();
@@ -267,6 +267,7 @@ function Lobby({ state, seat, isAway, status, busy, onStart }: LobbyProps) {
         <div className="stack">
           <p className="eyebrow">
             Lobby · {roundsLabel(state.rounds)} · {LENGTH_LABELS[state.length]}
+            {state.customWildcard ? ' · Write-your-own' : ''}
           </p>
           <h1 className="title-sm">{guest ? 'Ready when you are' : 'Invite your person'}</h1>
         </div>

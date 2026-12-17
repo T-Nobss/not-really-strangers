@@ -38,6 +38,8 @@ test('full short game across two devices reaches the end screen with kept cards 
   const pages = { Sam: host, Alex: guest };
   const other = (p: Page) => (p === host ? guest : host);
   let kept = 0;
+  let wrote = false;
+  let writtenCardsSeen = 0;
   const stages: string[] = [];
 
   for (let step = 0; step < 200; step++) {
@@ -66,6 +68,7 @@ test('full short game across two devices reaches the end screen with kept cards 
     const turn = (await host.locator('.turn .who').textContent())!;
     const isWild = /wildcard/i.test(turn);
     const pos = (await host.locator('.topbar-row').textContent())!;
+    if (/written by/i.test((await host.locator('.face-front .meta').textContent()) ?? '')) writtenCardsSeen++;
     await expect(guest.locator('.topbar-row')).toHaveText(pos);
     let asker: Page;
     if (isWild) {
@@ -82,6 +85,24 @@ test('full short game across two devices reaches the end screen with kept cards 
     for (const p of [host, guest]) await expect(p.locator('.card.flipped .card-text')).not.toBeEmpty();
     const cardText = (await host.locator('.card-text').textContent())!;
     await expect(guest.locator('.card-text')).toHaveText(cardText);
+
+    if (await host.locator('.write-panel textarea').isVisible()) {
+      // Write-your-own: each player writes one; the other sees only progress.
+      await host.getByLabel('Your question for Alex').fill('What song makes you think of me?');
+      await host.getByRole('button', { name: 'Add my question' }).click();
+      await expect(host.getByText('✓ Your question is in.')).toBeVisible();
+      await expect(guest.getByText('Sam: ✓ done')).toBeVisible();
+      await expect(guest.getByText('What song makes you think of me?')).toHaveCount(0);
+      await guest.getByLabel('Your question for Sam').fill('Where would you take me on a perfect day?');
+      await guest.getByRole('button', { name: 'Add my question' }).click();
+      wrote = true;
+      for (const p of [host, guest]) {
+        await expect(async () => {
+          expect((await p.locator('.topbar-row').textContent()) !== pos).toBe(true);
+        }).toPass();
+      }
+      return;
+    }
 
     if (pos.includes('1 /')) {
       await other(asker).getByRole('button', { name: /keep/i }).click();
@@ -105,6 +126,8 @@ test('full short game across two devices reaches the end screen with kept cards 
   }
 
   expect(stages.map((s) => s.trim())).toEqual(['perception', 'connection', 'reflection', 'closing']);
+  expect(wrote).toBe(true);
+  expect(writtenCardsSeen).toBe(2);
   for (const p of [host, guest]) {
     await expect(p.getByRole('heading', { name: /not really strangers anymore/i })).toBeVisible();
     await expect(p.locator('.kept-list li')).toHaveCount(kept);
@@ -133,6 +156,8 @@ test('refresh mid-game restores the same seat and state; pass is limited', async
   const guest = await (await browser.newContext()).newPage();
   await host.goto('/create');
   await host.getByLabel('Your name').fill('Sam');
+  // This test is about passes; keep the write-your-own card out of the way.
+  await host.getByRole('checkbox', { name: /Write-your-own/ }).uncheck();
   await host.getByRole('button', { name: 'Create room' }).click();
   await expect(host).toHaveURL(/\/r\//);
   await guest.goto(host.url());

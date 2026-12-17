@@ -133,6 +133,8 @@ All endpoints return `{ ok: true, … }` or `{ ok: false, error }`. Mutations ta
 | Play again | Creates a linked room with the same names and tokens. The other player sees "A new game is ready" and joins with one tap. |
 | Answerer peeking | The public state omits a card's text until it's revealed. |
 | Choosing rounds | At setup (online and pass-the-phone), players pick any of the three rounds. They always play in game order, and the closing always ends the game. Labels read "Round k of n" for the chosen set, and time estimates scale with it. "Play again" keeps the selection. |
+| Write-your-own wildcard | Optional at setup (on by default). One "Write your own" wildcard is shuffled into a chosen round (never first). Each player types one question (up to 200 characters) or skips. The other only sees progress, never the text. Once both are in, the written questions come next, each asked by its author ("Written by Sam"), without using up a turn. They can be kept or passed (costs a pass, not replaced). On one phone, it prompts each player in turn. The typed text is stored in the room like the rest of the game, and deleted with it after 24 hours. |
+| Resume vs. new (pass the phone) | "Pass the phone" opens `/play?new=1`, which always shows setup, and the saved game is only replaced when the new one starts. "Resume" opens `/play`, which continues the saved game. |
 | Extra state fields | `discarded` (questions passed this game), `rematch` (follow-up room code) and `rounds` (chosen rounds; absent means all three, so older saved games still work) were added to `RoomState`. |
 
 ## Privacy

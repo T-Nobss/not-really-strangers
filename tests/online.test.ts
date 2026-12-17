@@ -277,6 +277,45 @@ describe('online play', () => {
     expect((await guest.sync()).round).toBe(1);
   });
 
+  it('write-your-own: both players write over the API; neither sees the other\'s text early', async () => {
+    const r = await svc.createRoom({ name: 'Sam', length: 'short', rounds: [0], custom: true });
+    if (!r.ok) throw new Error(r.error);
+    const host = new Client('Sam', r.code);
+    host.token = r.token;
+    const guest = new Client('Alex');
+    await guest.join(r.code);
+    await host.sync();
+    await host.must('start');
+    await host.must('startRound');
+    // Play ordinary cards until the write card comes up.
+    let s = await host.sync();
+    for (let guard = 0; !s.card?.write && guard < 20; guard++) {
+      const asker = host.seat === s.turn ? host : guest;
+      const ans = asker === host ? guest : host;
+      await asker.sync();
+      await asker.must('flip');
+      if (!asker.state!.card!.wc) { await ans.sync(); await ans.must('done'); await asker.sync(); }
+      await asker.must('next');
+      s = await host.sync();
+    }
+    expect(s.card?.write).toBe(true);
+    await guest.sync();
+    await guest.must('flip');
+    await host.sync();
+    const bad = await svc.act(r.code, { token: host.token, idx: s.idx, text: '' }, 'write');
+    expect(bad).toEqual({ ok: false, error: 'empty_question' });
+    const w1 = await svc.act(r.code, { token: host.token, idx: s.idx, text: 'Host secret question?' }, 'write');
+    expect(w1.ok && w1.state.writing).toEqual(['done', 'pending']);
+    const seen = await guest.sync();
+    expect(JSON.stringify(seen)).not.toContain('Host secret question');
+    const w2 = await svc.act(r.code, { token: guest.token, idx: s.idx, text: 'Guest question?' }, 'write');
+    expect(w2.ok && w2.state.idx).toBe(s.idx + 1);
+    const next = await host.sync();
+    expect(next.card).toMatchObject({ t: '', wc: false });
+    expect(next.card!.by).toBe(next.turn); // the current asker's question comes first
+    expect(next).toEqual(await guest.sync());
+  });
+
   it('room codes use the unambiguous alphabet', async () => {
     for (let i = 0; i < 30; i++) {
       const c = await new Client('A').create();

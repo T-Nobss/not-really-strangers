@@ -6,8 +6,10 @@ import type { GameLength } from '@/content/questions';
 import { GameView } from '@/components/GameView';
 import { LengthPicker } from '@/components/LengthPicker';
 import { RoundsPicker } from '@/components/RoundsPicker';
+import { CustomToggle } from '@/components/CustomToggle';
+import type { ActionExtra } from '@/components/GameView';
 import { Shell } from '@/components/Shell';
-import { applyAction, newGameState, normalizeRounds, seededRng, toPublic, type ActionType, type RoomState } from '@/lib/game';
+import { applyAction, newGameState, normalizeRounds, seededRng, toPublic, type Action, type ActionType, type RoomState, type Seat } from '@/lib/game';
 import { sanitizeName } from '@/lib/names';
 import { LOCAL_GAME_KEY, lsDel, lsGet, lsSet, NAME_KEY } from '@/lib/client/storage';
 
@@ -32,7 +34,11 @@ export default function PlayPage() {
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    setState(load());
+    // /play?new=1 ("Pass the phone" on the start page) always begins a new game: show setup.
+    // The saved game is only replaced once the new one actually starts.
+    // Plain /play ("Resume") continues the saved game.
+    const fresh = new URLSearchParams(window.location.search).has('new');
+    setState(fresh ? null : load());
     setReady(true);
   }, []);
 
@@ -40,14 +46,27 @@ export default function PlayPage() {
     if (state) lsSet(LOCAL_GAME_KEY, JSON.stringify(state));
   }, [state]);
 
-  const start = (a: string, b: string, length: GameLength, rounds: number[]) => {
-    const r = applyAction(newGameState(length, [player(a), player(b)], rounds), 0, { type: 'start' }, rng(), { local: true });
-    if (r.ok) setState(r.state);
+  const start = (a: string, b: string, length: GameLength, rounds: number[], custom: boolean) => {
+    const fresh = newGameState(length, [player(a), player(b)], rounds, { customWildcard: custom });
+    const r = applyAction(fresh, 0, { type: 'start' }, rng(), { local: true });
+    if (r.ok) {
+      setState(r.state);
+      // Drop ?new=1 so a reload resumes this game instead of showing setup again.
+      if (window.location.search) router.replace('/play');
+    }
   };
 
-  const onAction = (type: ActionType) => {
+  const onAction = (type: ActionType, extra?: ActionExtra) => {
     if (!state) return;
-    const r = applyAction(state, state.turn, { type }, rng(), { local: true });
+    let seat: Seat = state.turn;
+    let action: Action = { type } as Action;
+    if (type === 'write') {
+      // One phone: whoever hasn't written yet, the asker first.
+      const w = state.written ?? [null, null];
+      seat = ([state.turn, (1 - state.turn) as Seat] as Seat[]).find((x) => w[x] === null) ?? state.turn;
+      action = { type: 'write', text: extra?.text, skip: extra?.skip };
+    }
+    const r = applyAction(state, seat, action, rng(), { local: true });
     if (r.ok && r.changed) setState(r.state);
   };
 
@@ -58,7 +77,7 @@ export default function PlayPage() {
   const leave = () => router.push('/');
   const playAgain = () => {
     lsDel(LOCAL_GAME_KEY);
-    start(state.players[0].name, state.players[1]!.name, state.length, normalizeRounds(state.rounds));
+    start(state.players[0].name, state.players[1]!.name, state.length, normalizeRounds(state.rounds), !!state.customWildcard);
   };
 
   return (
@@ -68,11 +87,12 @@ export default function PlayPage() {
   );
 }
 
-function Setup({ onStart }: { onStart: (a: string, b: string, length: GameLength, rounds: number[]) => void }) {
+function Setup({ onStart }: { onStart: (a: string, b: string, length: GameLength, rounds: number[], custom: boolean) => void }) {
   const [a, setA] = useState('');
   const [b, setB] = useState('');
   const [length, setLength] = useState<GameLength>('standard');
   const [rounds, setRounds] = useState<number[]>([0, 1, 2]);
+  const [custom, setCustom] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => setA(lsGet(NAME_KEY) ?? ''), []);
@@ -83,7 +103,7 @@ function Setup({ onStart }: { onStart: (a: string, b: string, length: GameLength
     const nb = sanitizeName(b);
     if (!na || !nb) return setError('Please enter both names.');
     lsSet(NAME_KEY, na);
-    onStart(na, nb, length, rounds);
+    onStart(na, nb, length, rounds, custom);
   };
 
   return (
@@ -105,6 +125,7 @@ function Setup({ onStart }: { onStart: (a: string, b: string, length: GameLength
           </div>
           <RoundsPicker value={rounds} onChange={setRounds} />
           <LengthPicker value={length} onChange={setLength} rounds={rounds.length} />
+          <CustomToggle value={custom} onChange={setCustom} />
         </div>
         {error && (
           <p className="form-error" role="alert">
