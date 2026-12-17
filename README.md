@@ -51,6 +51,8 @@ CRON_SECRET=<any long random string>           # optional, protects /api/cron/cl
 2. Under **Settings → Environment Variables**, add the variables above.
 3. Deploy. `vercel.json` registers a daily cron for `/api/cron/cleanup`, and Vercel sends `Authorization: Bearer $CRON_SECRET` automatically. Without `CRON_SECRET` the endpoint refuses every call; use the `pg_cron` option at the bottom of the migration instead if you prefer.
 
+**Check the setup:** open `https://<your-site>/api/health` after deploying. `"ok": true` means the server found the Supabase settings and reached the database. If `ok` is false, the `env` and `database` fields say what's missing. Variable names with a prefix (e.g. `STORAGE_SUPABASE_URL`, from Vercel's Connect Project dialog) are recognized too.
+
 Expired rooms (24h without activity) are also refused at read time, so cleanup is housekeeping, not a correctness requirement.
 
 ---
@@ -110,6 +112,8 @@ All endpoints return `{ ok: true, … }` or `{ ok: false, error }`. Mutations ta
 | `POST /api/rooms/:code/heartbeat` | Presence |
 | `POST /api/rooms/:code/rematch` | "Play again": new room, same players and tokens |
 | `GET /api/rooms/:code` | Public state (header `x-player-token` also returns your seat) |
+| `GET /api/health` | Setup check: which Supabase settings the server sees (yes/no only) and whether the database answers |
+| `GET /api/config` | Public Realtime settings for the browser (URL + publishable key) |
 | `GET /api/cron/cleanup` | Deletes rooms idle for 24h or more (requires `CRON_SECRET`) |
 
 **Idempotency and concurrency.** Advance intents carry the `idx` (or `round`) the client was looking at. A repeat of an intent that already took effect is answered as a no-op, so a double-tapped Next moves exactly one card. A changing write based on an older `version` gets `stale_version`. The client then refetches and retries once with the same intent, which is safe because of the `idx`. "Keep" is a toggle, so it is never auto-retried.

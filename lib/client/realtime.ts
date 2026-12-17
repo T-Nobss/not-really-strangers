@@ -10,9 +10,26 @@ type Opts = {
   refetch: () => Promise<boolean>;
 };
 
-const URL_ = process.env.NEXT_PUBLIC_SUPABASE_URL;
-// Publishable key (sb_publishable_...) or legacy anon key; both are safe to expose.
-const ANON = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+type RealtimeConfig = { url: string; key: string } | null;
+
+// Build-time values if present; otherwise asked from the server (/api/config), so the
+// browser never depends on exact variable names. The key is the publishable/anon key,
+// which is safe to expose.
+const BUILT_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const BUILT_KEY = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+let configPromise: Promise<RealtimeConfig> | null = null;
+function realtimeConfig(): Promise<RealtimeConfig> {
+  if (BUILT_URL && BUILT_KEY) return Promise.resolve({ url: BUILT_URL, key: BUILT_KEY });
+  configPromise ??= fetch('/api/config')
+    .then((r) => r.json())
+    .then((d) => (d?.realtime?.url && d?.realtime?.key ? (d.realtime as RealtimeConfig) : null))
+    .catch(() => {
+      configPromise = null; // retry next time
+      return null;
+    });
+  return configPromise;
+}
 
 /**
  * Keeps a room in sync.
@@ -24,28 +41,34 @@ const ANON = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEX
 export function subscribeRoom({ code, onState, onStatus, refetch }: Opts): () => void {
   let stopped = false;
   let socketLive = false;
+  let hasRealtime = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let cleanupSocket: (() => void) | undefined;
-
-  const pollEvery = URL_ && ANON ? 3000 : 1000;
 
   const poll = async () => {
     if (stopped) return;
     if (!socketLive) {
       const ok = await refetch();
       if (stopped) return;
-      onStatus(ok ? (URL_ && ANON ? 'polling' : 'live') : 'offline');
+      onStatus(ok ? (hasRealtime ? 'polling' : 'live') : 'offline');
     }
-    timer = setTimeout(poll, socketLive ? 15000 : pollEvery);
+    timer = setTimeout(poll, socketLive ? 15000 : hasRealtime ? 3000 : 1000);
   };
 
-  if (URL_ && ANON) {
-    onStatus('connecting');
+  onStatus('connecting');
+  void realtimeConfig().then((cfg) => {
+    if (stopped) return;
+    if (!cfg) {
+      void poll(); // no Realtime (local dev): poll every second
+      return;
+    }
+    hasRealtime = true;
+    timer = setTimeout(poll, 3000);
     // Loaded lazily so the realtime client never weighs on first load.
     import('@supabase/realtime-js')
       .then(({ RealtimeClient }) => {
         if (stopped) return;
-        const client = new RealtimeClient(`${URL_}/realtime/v1`, { params: { apikey: ANON } });
+        const client = new RealtimeClient(`${cfg.url}/realtime/v1`, { params: { apikey: cfg.key } });
         const channel = client.channel(`room:${code}`, { config: { broadcast: { self: false } } });
         channel.on('broadcast', { event: 'state' }, (msg) => onState(msg.payload as PublicState));
         channel.subscribe((status) => {
@@ -62,10 +85,7 @@ export function subscribeRoom({ code, onState, onStatus, refetch }: Opts): () =>
         };
       })
       .catch(() => onStatus('polling'));
-    timer = setTimeout(poll, pollEvery);
-  } else {
-    void poll();
-  }
+  });
 
   return () => {
     stopped = true;
