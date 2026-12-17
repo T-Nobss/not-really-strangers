@@ -1,0 +1,250 @@
+import { describe, expect, it } from 'vitest';
+import { CARDS_PER_ROUND, FINALE, ROUNDS, type GameLength } from '@/content/questions';
+import {
+  applyAction, buildDeck, newGameState, seededRng, toPublic,
+  type Action, type RoomState, type Seat,
+} from '@/lib/game';
+
+const P = (name: string) => ({ name, tokenHash: 'h-' + name, lastSeen: '' });
+const lengths: GameLength[] = ['short', 'standard', 'long'];
+
+function must(s: RoomState, seat: Seat, a: Action, seed = 1) {
+  const r = applyAction(s, seat, a, seededRng(seed));
+  if (!r.ok) throw new Error(`${a.type} by ${seat} failed: ${r.error}`);
+  return r.state;
+}
+
+/** A game already sitting on its first card of round 1. */
+function started(length: GameLength = 'short', seed = 7): RoomState {
+  let s = newGameState(length, [P('Sam'), P('Alex')]);
+  s = must(s, 0, { type: 'start' }, seed);
+  return must(s, 0, { type: 'startRound' });
+}
+
+/** Moves the deck so the current card is a question (or wildcard) for focused tests. */
+function onCard(s: RoomState, wc: boolean): RoomState {
+  const deck = s.deck.slice();
+  const i = deck.findIndex((c, j) => j >= s.idx && c.wc === wc);
+  [deck[s.idx], deck[i]] = [deck[i], deck[s.idx]];
+  return { ...s, deck };
+}
+
+describe('buildDeck', () => {
+  for (const length of lengths) {
+    it(`${length}: right number of questions and wildcards in every round`, () => {
+      for (let round = 0; round < 3; round++) {
+        for (let seed = 0; seed < 50; seed++) {
+          const deck = buildDeck(round, length, seededRng(seed));
+          const n = CARDS_PER_ROUND[length];
+          expect(deck.filter((c) => !c.wc)).toHaveLength(n);
+          expect(deck.filter((c) => c.wc)).toHaveLength(n < 10 ? 1 : 2);
+          expect(deck[0].wc).toBe(false);
+          const qs = deck.map((c) => c.t);
+          expect(new Set(qs).size).toBe(qs.length);
+          for (const c of deck) {
+            expect((c.wc ? ROUNDS[round].wildcards : ROUNDS[round].questions)).toContain(c.t);
+          }
+        }
+      }
+    });
+  }
+
+  it('places wildcards at every non-zero position over many seeds', () => {
+    const positions = new Set<number>();
+    for (let seed = 0; seed < 500; seed++) {
+      buildDeck(0, 'short', seededRng(seed)).forEach((c, i) => c.wc && positions.add(i));
+    }
+    expect(positions.has(0)).toBe(false);
+    expect([...positions].sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6]);
+  });
+
+  it('closing deck is fixed: first 4 finale questions in order, then the wildcard', () => {
+    for (const length of lengths) {
+      const deck = buildDeck(3, length, seededRng(99));
+      expect(deck).toEqual([
+        ...FINALE.questions.slice(0, 4).map((t) => ({ t, wc: false })),
+        { t: FINALE.wildcards[0], wc: true },
+      ]);
+    }
+  });
+
+  it('is deterministic for a given seed', () => {
+    expect(buildDeck(1, 'long', seededRng(42))).toEqual(buildDeck(1, 'long', seededRng(42)));
+    expect(buildDeck(1, 'long', seededRng(42))).not.toEqual(buildDeck(1, 'long', seededRng(43)));
+  });
+});
+
+describe('applyAction', () => {
+  it('start: host only, needs both players, random first asker', () => {
+    const lobby = newGameState('short', [P('Sam'), null]);
+    expect(applyAction(lobby, 0, { type: 'start' }, seededRng(1))).toEqual({ ok: false, error: 'waiting_for_player' });
+    const full = { ...lobby, players: [P('Sam'), P('Alex')] as RoomState['players'] };
+    expect(applyAction(full, 1, { type: 'start' }, seededRng(1))).toEqual({ ok: false, error: 'not_host' });
+    const turns = new Set<number>();
+    for (let seed = 0; seed < 20; seed++) turns.add(must(full, 0, { type: 'start' }, seed).turn);
+    expect(turns).toEqual(new Set([0, 1]));
+    const s = must(full, 0, { type: 'start' });
+    expect(s.phase).toBe('roundIntro');
+    expect(s.deck.length).toBe(7);
+  });
+
+  it('only the asker can flip a question card; either can flip a wildcard', () => {
+    const s = onCard(started(), false);
+    expect(applyAction(s, (1 - s.turn) as Seat, { type: 'flip', idx: 0 }, seededRng(1)))
+      .toEqual({ ok: false, error: 'not_your_turn' });
+    expect(must(s, s.turn, { type: 'flip', idx: 0 }).cardState).toBe('revealed');
+    const w = onCard(started(), true);
+    expect(must(w, (1 - w.turn) as Seat, { type: 'flip', idx: 0 }).cardState).toBe('revealed');
+  });
+
+  it('question: Done answering gates Next, then the turn swaps', () => {
+    let s = onCard(started(), false);
+    const asker = s.turn;
+    const ans = (1 - asker) as Seat;
+    s = must(s, asker, { type: 'flip', idx: 0 });
+    expect(applyAction(s, asker, { type: 'next', idx: 0 }, seededRng(1))).toEqual({ ok: false, error: 'answerer_not_done' });
+    expect(applyAction(s, asker, { type: 'done', idx: 0 }, seededRng(1))).toEqual({ ok: false, error: 'not_answerer' });
+    s = must(s, ans, { type: 'done', idx: 0 });
+    s = must(s, asker, { type: 'next', idx: 0 });
+    expect(s.idx).toBe(1);
+    expect(s.turn).toBe(ans);
+    expect(s.cardState).toBe('facedown');
+    expect(s.answererDone).toBe(false);
+  });
+
+  it('wildcard: no gate and no turn swap', () => {
+    let s = onCard(started(), true);
+    const asker = s.turn;
+    s = must(s, 0, { type: 'flip', idx: 0 });
+    expect(applyAction(s, 0, { type: 'done', idx: 0 }, seededRng(1))).toEqual({ ok: false, error: 'wildcard' });
+    s = must(s, 1, { type: 'next', idx: 0 });
+    expect(s.turn).toBe(asker);
+    expect(s.idx).toBe(1);
+  });
+
+  it('next is idempotent: a repeated tap with the same idx advances one card', () => {
+    let s = onCard(started(), true);
+    s = must(s, 0, { type: 'flip', idx: 0 });
+    const once = must(s, 0, { type: 'next', idx: 0 });
+    const twice = applyAction(once, 0, { type: 'next', idx: 0 }, seededRng(1));
+    expect(twice).toEqual({ ok: true, state: once, changed: false });
+  });
+
+  it('pass: answerer only, decrements, no swap, keeps deck length by padding from the pool', () => {
+    let s = onCard(started(), false);
+    const asker = s.turn;
+    const ans = (1 - asker) as Seat;
+    const passed = s.deck[0].t;
+    const len = s.deck.length;
+    s = must(s, asker, { type: 'flip', idx: 0 });
+    expect(applyAction(s, asker, { type: 'pass', idx: 0 }, seededRng(1))).toEqual({ ok: false, error: 'not_answerer' });
+    s = must(s, ans, { type: 'pass', idx: 0 });
+    expect(s.passes[ans]).toBe(1);
+    expect(s.passes[asker]).toBe(2);
+    expect(s.turn).toBe(asker);
+    expect(s.idx).toBe(0);
+    expect(s.cardState).toBe('facedown');
+    expect(s.deck).toHaveLength(len);
+    expect(s.deck.map((c) => c.t)).not.toContain(passed);
+    expect(s.discarded).toEqual([passed]);
+    const qs = s.deck.map((c) => c.t);
+    expect(new Set(qs).size).toBe(qs.length);
+  });
+
+  it('pass: rejected when out of passes', () => {
+    let s = onCard(started(), false);
+    s = { ...s, passes: [0, 0] };
+    s = must(s, s.turn, { type: 'flip', idx: 0 });
+    expect(applyAction(s, (1 - s.turn) as Seat, { type: 'pass', idx: 0 }, seededRng(1)))
+      .toEqual({ ok: false, error: 'no_passes' });
+  });
+
+  it('pass: ends the round early when the pool is exhausted', () => {
+    let s = started();
+    const pool = ROUNDS[0].questions;
+    // Everything not in the deck has been discarded already, and we are on the last card.
+    const last = s.deck.find((c) => !c.wc)!.t;
+    s = { ...s, discarded: pool.filter((q) => q !== last), deck: [{ t: last, wc: false }] };
+    s = must(s, s.turn, { type: 'flip', idx: 0 });
+    s = must(s, (1 - s.turn) as Seat, { type: 'pass', idx: 0 });
+    expect(s.phase).toBe('roundEnd');
+  });
+
+  it('wildcard skip: either player, unlimited, no passes used', () => {
+    let s = onCard(started(), true);
+    s = must(s, 0, { type: 'pass', idx: 0 });
+    expect(s.idx).toBe(1);
+    expect(s.passes).toEqual([2, 2]);
+  });
+
+  it('keep toggles the current card', () => {
+    let s = onCard(started(), false);
+    s = must(s, s.turn, { type: 'flip', idx: 0 });
+    s = must(s, 1, { type: 'keep', idx: 0 });
+    expect(s.kept).toEqual([s.deck[0].t]);
+    s = must(s, 0, { type: 'keep', idx: 0 });
+    expect(s.kept).toEqual([]);
+  });
+
+  it('round end -> nextRound resets passes, builds the next deck, is idempotent', () => {
+    let s: RoomState = { ...started(), phase: 'roundEnd', passes: [0, 1] };
+    s = must(s, 1, { type: 'nextRound', round: 0 });
+    expect(s.round).toBe(1);
+    expect(s.phase).toBe('roundIntro');
+    expect(s.passes).toEqual([2, 2]);
+    expect(ROUNDS[1].questions).toContain(s.deck[0].t);
+    const again = applyAction(s, 0, { type: 'nextRound', round: 0 }, seededRng(1));
+    expect(again.ok && again.changed).toBe(false);
+    const intro = applyAction(s, 0, { type: 'startRound' }, seededRng(1));
+    expect(intro.ok && intro.state.phase).toBe('card');
+    expect(applyAction(intro.ok ? intro.state : s, 0, { type: 'startRound' }, seededRng(1))).toMatchObject({ ok: true, changed: false });
+  });
+
+  it('plays a whole game in order and ends after the closing', () => {
+    let s = newGameState('short', [P('A'), P('B')]);
+    s = must(s, 0, { type: 'start' });
+    const seen: string[] = [];
+    let guard = 0;
+    while (s.phase !== 'ended' && guard++ < 500) {
+      if (s.phase === 'roundIntro') s = must(s, 1, { type: 'startRound' });
+      else if (s.phase === 'roundEnd') { seen.push('end' + s.round); s = must(s, 0, { type: 'nextRound', round: s.round }); }
+      else {
+        const card = s.deck[s.idx];
+        const asker = s.turn;
+        s = must(s, asker, { type: 'flip', idx: s.idx });
+        if (!card.wc) s = must(s, (1 - asker) as Seat, { type: 'done', idx: s.idx });
+        s = must(s, asker, { type: 'next', idx: s.idx });
+        if (!card.wc) expect(s.turn).toBe(1 - asker);
+      }
+    }
+    expect(seen).toEqual(['end0', 'end1', 'end2']);
+    expect(s.phase).toBe('ended');
+    expect(s.round).toBe(3);
+  });
+
+  it('local mode skips seat checks and the Done gate, and charges the answerer for passes', () => {
+    let s = onCard(started(), false);
+    const ans = (1 - s.turn) as Seat;
+    const L = { local: true };
+    s = applyAction(s, 0, { type: 'flip' }, seededRng(1), L).ok ? (applyAction(s, 0, { type: 'flip' }, seededRng(1), L) as any).state : s;
+    expect(s.cardState).toBe('revealed');
+    const r = applyAction(s, 0, { type: 'pass' }, seededRng(1), L);
+    expect(r.ok && r.state.passes[ans]).toBe(1);
+    const n = applyAction(s, 0, { type: 'next' }, seededRng(1), L);
+    expect(n.ok && n.state.idx).toBe(1);
+  });
+
+  it('toPublic hides token hashes and upcoming cards', () => {
+    const s = started();
+    const pub = toPublic('ABCDEF', 3, s);
+    const json = JSON.stringify(pub);
+    expect(json).not.toContain('tokenHash');
+    expect(json).not.toContain('h-Sam');
+    expect(pub.card).toEqual({ t: '', wc: false });
+    expect(json).not.toContain(s.deck[0].t);
+    expect(json).not.toContain(s.deck[1].t);
+    const flipped = toPublic('ABCDEF', 4, must(s, s.turn, { type: 'flip', idx: 0 }));
+    expect(flipped.card).toEqual(s.deck[0]);
+    expect(pub.total).toBe(s.deck.length);
+  });
+});
