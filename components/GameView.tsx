@@ -57,7 +57,7 @@ function RoundIntro({ s, busy, onAction, status, onLeave }: Props) {
         <p className="lede">{info.blurb}</p>
         <p className="small muted">
           {isClosing
-            ? 'The closing cards are played in order.'
+            ? 'Four closing questions, then one last wildcard.'
             : `Each of you has ${PASSES_PER_ROUND} passes this round.`}{' '}
           Wildcards can always be skipped.
         </p>

@@ -58,14 +58,28 @@ describe('buildDeck', () => {
     expect([...positions].sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6]);
   });
 
-  it('closing deck is fixed: first 4 finale questions in order, then the wildcard', () => {
+  it('closing deck: 4 different random closing questions, then one closing wildcard last', () => {
+    const firsts = new Set<string>();
+    const lastWild = new Set<string>();
     for (const length of lengths) {
-      const deck = buildDeck(3, length, seededRng(99));
-      expect(deck).toEqual([
-        ...FINALE.questions.slice(0, 4).map((t) => ({ t, wc: false })),
-        { t: FINALE.wildcards[0], wc: true },
-      ]);
+      for (let seed = 0; seed < 60; seed++) {
+        const deck = buildDeck(3, length, seededRng(seed));
+        expect(deck).toHaveLength(5);
+        const qs = deck.slice(0, 4);
+        for (const c of qs) {
+          expect(c.wc).toBe(false);
+          expect(FINALE.questions).toContain(c.t);
+        }
+        expect(new Set(qs.map((c) => c.t)).size).toBe(4);
+        expect(deck[4].wc).toBe(true);
+        expect(FINALE.wildcards).toContain(deck[4].t);
+        firsts.add(deck[0].t);
+        lastWild.add(deck[4].t);
+      }
     }
+    // It really draws from the whole pool, not just the first few.
+    expect(firsts.size).toBeGreaterThan(10);
+    expect(lastWild.size).toBe(FINALE.wildcards.length);
   });
 
   it('is deterministic for a given seed', () => {

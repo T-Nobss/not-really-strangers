@@ -64,11 +64,12 @@ All content lives in [`content/questions.ts`](content/questions.ts):
 - Questions are written in the **asker's voice**, in sentence case. The UI uppercases them.
 - Wildcards have **no** `WILDCARD:` prefix. The UI adds the tag.
 - Blank-fill questions use `__________` (10 underscores).
-- The closing plays the first 4 `FINALE.questions` in order, then the first finale wildcard.
+- The closing draws 4 random `FINALE.questions`, then one random finale wildcard to end on.
+- Each entry is in double quotes, so apostrophes need no escaping (`"What's your…",`).
 
 `npm run build` runs `tests/content.test.ts` first. It checks that no round has duplicates or empty strings and that every round has at least 14 questions and 2 wildcards, so bad content fails the deploy.
 
-> **Note on content:** the prototype's `questions.js` wasn't available when this was built, so the module currently holds an original set of questions in the required shape (30 per round, 4–5 wildcards per round, 6 closing questions plus 1 closing wildcard). To migrate the prototype's questions, paste them into the same arrays and strip the `WILDCARD:` prefixes.
+> **Content:** the pool is the prototype's `questions.js`, migrated word for word, plus an extra set of original questions. Near-duplicates of the prototype's questions were left out. That gives about 100 questions and 16–19 wildcards per round, and 22 closing questions plus 3 closing wildcards.
 
 ---
 

@@ -62,6 +62,7 @@ export const MAX_QUESTION_LENGTH = 200;
 
 export const PASSES_PER_ROUND = 2;
 export const CLOSING_ROUND = 3;
+export const CLOSING_QUESTIONS = 4;
 export const TOTAL_STAGES = 4;
 
 export function shuffle<T>(arr: readonly T[], rng: Rng): T[] {
@@ -84,9 +85,10 @@ export function wildcardCount(n: number): number {
 /** Builds the deck for a round (0-2) or the closing (3). */
 export function buildDeck(round: number, length: GameLength, rng: Rng): Card[] {
   if (round === CLOSING_ROUND) {
+    // 4 random closing questions, then one random closing wildcard to end on.
     return [
-      ...FINALE.questions.slice(0, 4).map((t) => ({ t, wc: false })),
-      { t: FINALE.wildcards[0], wc: true },
+      ...sample(FINALE.questions, CLOSING_QUESTIONS, rng).map((t) => ({ t, wc: false })),
+      ...sample(FINALE.wildcards, 1, rng).map((t) => ({ t, wc: true })),
     ];
   }
   const r = ROUNDS[round];
