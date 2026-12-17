@@ -1,6 +1,7 @@
--- Not Really Strangers: Supabase schema
--- Run this once in the Supabase SQL editor (Dashboard -> SQL -> New query -> paste -> Run).
--- It is idempotent: safe to run again after edits.
+-- Not Really Strangers: Supabase schema (migration create_rooms, version 20261217042827)
+-- Already applied to the hosted project. For a NEW project, apply it with
+-- `npx supabase db push`, or paste it into the SQL editor and run it.
+-- It is idempotent: safe to run again.
 --
 -- Security model
 --   * All reads and writes go through the Next.js Route Handlers using the service role key,

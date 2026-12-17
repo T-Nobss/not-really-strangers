@@ -33,15 +33,15 @@ For E2E, run `npx playwright install chromium` once, or point at an existing Chr
 ## Supabase setup
 
 1. Create a project at [supabase.com](https://supabase.com).
-2. Open **SQL Editor → New query**, paste the contents of [`supabase/schema.sql`](supabase/schema.sql), and run it. You can run it again safely.
-3. In **Project Settings → API**, copy the Project URL, the `anon` public key and the `service_role` key.
+2. Apply the schema in [`supabase/migrations/`](supabase/migrations): run `npx supabase db push`, or paste the migration into **SQL Editor → New query** and run it. It's safe to run again. (The project `Not-Strangers-Database` already has it applied.)
+3. In **Project Settings → API Keys**, copy the Project URL, the publishable key (`sb_publishable_…`) and the secret key (`sb_secret_…`). Legacy `anon` / `service_role` keys work too. If you connected Supabase through the Vercel integration, Vercel sets these for you.
 4. In **Realtime → Settings**, make sure **public channels are allowed** (“Allow public access” / private-only turned off). Rooms use public broadcast channels named `room:<CODE>`.
 5. Create `.env.local` from [`.env.example`](.env.example):
 
 ```
 NEXT_PUBLIC_SUPABASE_URL=https://<project>.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon key>
-SUPABASE_SERVICE_ROLE_KEY=<service_role key>   # server-only, never exposed to the client
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<sb_publishable_...>   # or NEXT_PUBLIC_SUPABASE_ANON_KEY
+SUPABASE_SECRET_KEY=<sb_secret_...>                         # or SUPABASE_SERVICE_ROLE_KEY. Server-only.
 CRON_SECRET=<any long random string>           # optional, protects /api/cron/cleanup
 ```
 
@@ -49,7 +49,7 @@ CRON_SECRET=<any long random string>           # optional, protects /api/cron/cl
 
 1. Push this repo to GitHub and import it in Vercel. The framework (Next.js) is detected automatically.
 2. Under **Settings → Environment Variables**, add the variables above.
-3. Deploy. `vercel.json` registers a daily cron for `/api/cron/cleanup`, and Vercel sends `Authorization: Bearer $CRON_SECRET` automatically. Without `CRON_SECRET` the endpoint refuses every call; use the `pg_cron` option at the bottom of `schema.sql` instead if you prefer.
+3. Deploy. `vercel.json` registers a daily cron for `/api/cron/cleanup`, and Vercel sends `Authorization: Bearer $CRON_SECRET` automatically. Without `CRON_SECRET` the endpoint refuses every call; use the `pg_cron` option at the bottom of the migration instead if you prefer.
 
 Expired rooms (24h without activity) are also refused at read time, so cleanup is housekeeping, not a correctness requirement.
 
@@ -96,7 +96,7 @@ Browser (phone A) ──intent──▶ Route Handler ──validate+apply──
 | `app/r/[code]/RoomClient.tsx` | Online room: join, lobby, sync, presence, actions |
 | `app/play/page.tsx` | Pass-the-phone mode |
 | `components/GameView.tsx` | Shared UI: round intro, card screen, breath screen, end screen |
-| `supabase/schema.sql` | Table, RLS, cleanup function |
+| `supabase/migrations/` | Table, RLS, cleanup function |
 
 ### API
 
