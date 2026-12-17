@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import type { GameLength } from '@/content/questions';
 import { Shell } from '@/components/Shell';
 import { LengthPicker } from '@/components/LengthPicker';
+import { RoundsPicker } from '@/components/RoundsPicker';
 import { api, ERROR_TEXT } from '@/lib/client/api';
 import { lsGet, lsSet, NAME_KEY, setToken } from '@/lib/client/storage';
 
@@ -12,6 +13,7 @@ export default function CreatePage() {
   const router = useRouter();
   const [name, setName] = useState('');
   const [length, setLength] = useState<GameLength>('standard');
+  const [rounds, setRounds] = useState<number[]>([0, 1, 2]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -22,7 +24,7 @@ export default function CreatePage() {
     if (!name.trim()) return setError(ERROR_TEXT.invalid_name);
     setBusy(true);
     setError('');
-    const r = await api<{ code: string; token: string }>('/api/rooms', { body: { name, length } });
+    const r = await api<{ code: string; token: string }>('/api/rooms', { body: { name, length, rounds } });
     if (!r.ok) {
       setBusy(false);
       return setError(ERROR_TEXT[r.error] ?? ERROR_TEXT.server_error);
@@ -53,7 +55,8 @@ export default function CreatePage() {
               aria-describedby={error ? 'create-err' : undefined}
             />
           </div>
-          <LengthPicker value={length} onChange={setLength} />
+          <RoundsPicker value={rounds} onChange={setRounds} />
+          <LengthPicker value={length} onChange={setLength} rounds={rounds.length} />
         </div>
         {error && (
           <p id="create-err" className="form-error" role="alert">

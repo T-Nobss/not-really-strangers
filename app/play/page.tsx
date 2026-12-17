@@ -5,8 +5,9 @@ import { useEffect, useState } from 'react';
 import type { GameLength } from '@/content/questions';
 import { GameView } from '@/components/GameView';
 import { LengthPicker } from '@/components/LengthPicker';
+import { RoundsPicker } from '@/components/RoundsPicker';
 import { Shell } from '@/components/Shell';
-import { applyAction, newGameState, seededRng, toPublic, type ActionType, type RoomState } from '@/lib/game';
+import { applyAction, newGameState, normalizeRounds, seededRng, toPublic, type ActionType, type RoomState } from '@/lib/game';
 import { sanitizeName } from '@/lib/names';
 import { LOCAL_GAME_KEY, lsDel, lsGet, lsSet, NAME_KEY } from '@/lib/client/storage';
 
@@ -39,8 +40,8 @@ export default function PlayPage() {
     if (state) lsSet(LOCAL_GAME_KEY, JSON.stringify(state));
   }, [state]);
 
-  const start = (a: string, b: string, length: GameLength) => {
-    const r = applyAction(newGameState(length, [player(a), player(b)]), 0, { type: 'start' }, rng(), { local: true });
+  const start = (a: string, b: string, length: GameLength, rounds: number[]) => {
+    const r = applyAction(newGameState(length, [player(a), player(b)], rounds), 0, { type: 'start' }, rng(), { local: true });
     if (r.ok) setState(r.state);
   };
 
@@ -57,7 +58,7 @@ export default function PlayPage() {
   const leave = () => router.push('/');
   const playAgain = () => {
     lsDel(LOCAL_GAME_KEY);
-    start(state.players[0].name, state.players[1]!.name, state.length);
+    start(state.players[0].name, state.players[1]!.name, state.length, normalizeRounds(state.rounds));
   };
 
   return (
@@ -67,10 +68,11 @@ export default function PlayPage() {
   );
 }
 
-function Setup({ onStart }: { onStart: (a: string, b: string, length: GameLength) => void }) {
+function Setup({ onStart }: { onStart: (a: string, b: string, length: GameLength, rounds: number[]) => void }) {
   const [a, setA] = useState('');
   const [b, setB] = useState('');
   const [length, setLength] = useState<GameLength>('standard');
+  const [rounds, setRounds] = useState<number[]>([0, 1, 2]);
   const [error, setError] = useState('');
 
   useEffect(() => setA(lsGet(NAME_KEY) ?? ''), []);
@@ -81,7 +83,7 @@ function Setup({ onStart }: { onStart: (a: string, b: string, length: GameLength
     const nb = sanitizeName(b);
     if (!na || !nb) return setError('Please enter both names.');
     lsSet(NAME_KEY, na);
-    onStart(na, nb, length);
+    onStart(na, nb, length, rounds);
   };
 
   return (
@@ -101,7 +103,8 @@ function Setup({ onStart }: { onStart: (a: string, b: string, length: GameLength
             <label htmlFor="p2">Player 2</label>
             <input id="p2" className="input" maxLength={20} value={b} onChange={(e) => setB(e.target.value)} />
           </div>
-          <LengthPicker value={length} onChange={setLength} />
+          <RoundsPicker value={rounds} onChange={setRounds} />
+          <LengthPicker value={length} onChange={setLength} rounds={rounds.length} />
         </div>
         {error && (
           <p className="form-error" role="alert">

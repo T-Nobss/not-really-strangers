@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { CLOSING_ROUND, PASSES_PER_ROUND, roundInfo, type ActionType, type PublicState, type Seat } from '@/lib/game';
+import { CLOSING_ROUND, nextStage, PASSES_PER_ROUND, roundInfo, type ActionType, type PublicState, type Seat } from '@/lib/game';
 
 export type Mode = 'online' | 'local';
 
@@ -40,7 +40,7 @@ export function GameView(props: Props) {
 /* ---------- Round intro ---------- */
 
 function RoundIntro({ s, busy, onAction, status, onLeave }: Props) {
-  const info = roundInfo(s.round);
+  const info = roundInfo(s.round, s.rounds);
   const isClosing = s.round === CLOSING_ROUND;
   return (
     <div className="center-screen">
@@ -72,7 +72,7 @@ function RoundIntro({ s, busy, onAction, status, onLeave }: Props) {
 
 function CardScreen({ s, mode, me, busy, onAction, onLeave, status, names }: Props & { names: readonly [string, string] }) {
   const card = s.card!;
-  const info = roundInfo(s.round);
+  const info = roundInfo(s.round, s.rounds);
   const asker = s.turn;
   const answerer = (1 - asker) as Seat;
   const online = mode === 'online';
@@ -242,8 +242,9 @@ function CardStage(p: CardStageProps) {
 /* ---------- Breath ---------- */
 
 function Breath({ s, busy, onAction, status, onLeave }: Props) {
-  const nextIsClosing = s.round + 1 === CLOSING_ROUND;
-  const next = roundInfo(s.round + 1);
+  const nextRound = nextStage(s.round, s.rounds) ?? CLOSING_ROUND;
+  const nextIsClosing = nextRound === CLOSING_ROUND;
+  const next = roundInfo(nextRound, s.rounds);
   return (
     <div className="center-screen">
       {status}
@@ -349,7 +350,7 @@ function useAnnouncer(s: PublicState, names: readonly [string, string]): string 
     if (!p) return;
     let m = '';
     if (s.phase !== p.phase || s.round !== p.round) {
-      if (s.phase === 'roundIntro') m = `${roundInfo(s.round).name}. ${roundInfo(s.round).label}.`;
+      if (s.phase === 'roundIntro') m = `${roundInfo(s.round, s.rounds).name}. ${roundInfo(s.round, s.rounds).label}.`;
       else if (s.phase === 'card') m = cardTurn(s, names);
       else if (s.phase === 'roundEnd') m = 'Round complete. Take a breath.';
       else if (s.phase === 'ended') m = 'Game over. Not really strangers anymore.';

@@ -3,7 +3,7 @@ import { createHash, randomInt, randomUUID } from 'node:crypto';
 import type { GameLength } from '@/content/questions';
 import { CARDS_PER_ROUND } from '@/content/questions';
 import {
-  ACTION_TYPES, applyAction, newGameState, seededRng, toPublic,
+  ACTION_TYPES, applyAction, newGameState, normalizeRounds, seededRng, toPublic,
   type Action, type ActionType, type PublicState, type RoomState, type Seat,
 } from '@/lib/game';
 import { CODE_ALPHABET, normalizeCode, sanitizeName } from '@/lib/names';
@@ -59,13 +59,13 @@ async function insertRoom(state: RoomState): Promise<string> {
 
 /* ---------------- Use cases ---------------- */
 
-export async function createRoom(input: { name?: unknown; length?: unknown }): Promise<Result<{ code: string; token: string; seat: 0; state: PublicState }>> {
+export async function createRoom(input: { name?: unknown; length?: unknown; rounds?: unknown }): Promise<Result<{ code: string; token: string; seat: 0; state: PublicState }>> {
   const name = sanitizeName(input.name);
   if (!name) return err('invalid_name');
   const length = (typeof input.length === 'string' && input.length in CARDS_PER_ROUND ? input.length : 'standard') as GameLength;
   const token = randomUUID();
   const now = new Date().toISOString();
-  const state = newGameState(length, [{ name, tokenHash: hashToken(token), lastSeen: now }, null]);
+  const state = newGameState(length, [{ name, tokenHash: hashToken(token), lastSeen: now }, null], normalizeRounds(input.rounds));
   const code = await insertRoom(state);
   const row = (await getStore().touch(code, 0))!;
   return { ok: true, code, token, seat: 0, state: publicOf(row) };
@@ -171,7 +171,7 @@ export async function rematch(codeIn: unknown, token: unknown): Promise<Result<{
     }
     const now = new Date().toISOString();
     const [a, b] = row.state.players;
-    const fresh = newGameState(row.state.length, [{ ...a, lastSeen: now }, b ? { ...b, lastSeen: now } : null]);
+    const fresh = newGameState(row.state.length, [{ ...a, lastSeen: now }, b ? { ...b, lastSeen: now } : null], normalizeRounds(row.state.rounds));
     const code = await insertRoom(fresh);
     const updated = await getStore().update(row.code, row.version, { ...row.state, rematch: code });
     if (!updated) continue; // the other player probably created one first; use theirs

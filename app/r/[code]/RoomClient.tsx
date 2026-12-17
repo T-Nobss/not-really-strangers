@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { copyText, GameView } from '@/components/GameView';
 import { Shell } from '@/components/Shell';
 import { LENGTH_LABELS } from '@/content/questions';
+import { roundsLabel } from '@/components/RoundsPicker';
 import type { ActionType, PublicState, Seat } from '@/lib/game';
 import { api, ERROR_TEXT, type RoomResponse } from '@/lib/client/api';
 import { subscribeRoom, type ConnStatus } from '@/lib/client/realtime';
@@ -264,7 +265,9 @@ function Lobby({ state, seat, isAway, status, busy, onStart }: LobbyProps) {
     <Shell>
       <div className="center-screen">
         <div className="stack">
-          <p className="eyebrow">Lobby · {LENGTH_LABELS[state.length]}</p>
+          <p className="eyebrow">
+            Lobby · {roundsLabel(state.rounds)} · {LENGTH_LABELS[state.length]}
+          </p>
           <h1 className="title-sm">{guest ? 'Ready when you are' : 'Invite your person'}</h1>
         </div>
         <div className="code-box">

@@ -67,3 +67,24 @@ test('reduced motion: no 3D flip', async ({ browser }) => {
   await expect(page.locator('.face-front')).toHaveCSS('opacity', '1');
   await ctx.close();
 });
+
+test('pass-the-phone: playing only Reflection goes straight to it, then the closing', async ({ page }) => {
+  await page.goto('/play');
+  await page.getByLabel('Player 1').fill('Sam');
+  await page.getByLabel('Player 2').fill('Alex');
+  await page.getByRole('checkbox', { name: /^Perception/ }).uncheck();
+  await page.getByRole('checkbox', { name: /^Connection/ }).uncheck();
+  // The last selected round can't be unchecked.
+  await expect(page.getByRole('checkbox', { name: /^Reflection/ })).toBeDisabled();
+  await page.getByRole('button', { name: 'Start game' }).click();
+  await expect(page.getByText('Round 1 of 1')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Reflection' })).toBeVisible();
+  // Jump to the end of the round and check the breath screen points at the closing.
+  await page.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem('nrs:local:v1')!);
+    s.phase = 'roundEnd';
+    localStorage.setItem('nrs:local:v1', JSON.stringify(s));
+  });
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Continue to the closing' })).toBeVisible();
+});

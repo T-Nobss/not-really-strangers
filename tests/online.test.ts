@@ -262,6 +262,21 @@ describe('online play', () => {
     expect(await svc.getRoom(host.code)).toEqual({ ok: false, error: 'not_found' });
   });
 
+  it('keeps the chosen rounds through create, start and play again', async () => {
+    const r = await svc.createRoom({ name: 'Sam', length: 'short', rounds: [1, 2] });
+    expect(r.ok && r.state.rounds).toEqual([1, 2]);
+    const bad = await svc.createRoom({ name: 'Sam', rounds: 'nonsense' });
+    expect(bad.ok && bad.state.rounds).toEqual([0, 1, 2]);
+    if (!r.ok) return;
+    const guest = new Client('Alex');
+    await guest.join(r.code);
+    const host = new Client('Sam', r.code);
+    host.token = r.token;
+    await host.sync();
+    await host.must('start');
+    expect((await guest.sync()).round).toBe(1);
+  });
+
   it('room codes use the unambiguous alphabet', async () => {
     for (let i = 0; i < 30; i++) {
       const c = await new Client('A').create();
@@ -296,6 +311,8 @@ describe('online play', () => {
     expect((await svc.getRoom(r1.code, host.token))).toMatchObject({ ok: true, seat: 0, state: { phase: 'lobby' } });
     expect((await svc.getRoom(r1.code, guest.token))).toMatchObject({ ok: true, seat: 1 });
     expect((await host.sync()).rematch).toBe(r1.code);
+    const again = await svc.getRoom(r1.code, host.token);
+    expect(again.ok && again.state.rounds).toEqual([0, 1, 2]);
   });
 });
 

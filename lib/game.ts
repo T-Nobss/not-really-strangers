@@ -40,6 +40,8 @@ export type RoomState = {
   discarded: string[];
   /** Code of the follow-up room created by "Play again". */
   rematch: string | null;
+  /** Which of the three rounds to play (0-2), in order; the closing always follows. Absent = all three. */
+  rounds?: number[];
 };
 
 export const PASSES_PER_ROUND = 2;
@@ -83,10 +85,32 @@ export function buildDeck(round: number, length: GameLength, rng: Rng): Card[] {
   return deck;
 }
 
-export function roundInfo(round: number): { name: string; blurb: string; label: string } {
+export const ALL_ROUNDS = [0, 1, 2];
+
+/** Cleans a rounds selection: valid round indexes only, unique, in game order. Empty or invalid = all three. */
+export function normalizeRounds(input: unknown): number[] {
+  if (!Array.isArray(input)) return ALL_ROUNDS.slice();
+  const picked = ALL_ROUNDS.filter((r) => input.includes(r));
+  return picked.length ? picked : ALL_ROUNDS.slice();
+}
+
+/** Every stage this game plays, in order: the chosen rounds, then the closing. */
+export function stagesOf(rounds: number[] | undefined): number[] {
+  return [...normalizeRounds(rounds), CLOSING_ROUND];
+}
+
+/** The stage after `round`, or null if `round` is the closing. */
+export function nextStage(round: number, rounds: number[] | undefined): number | null {
+  const stages = stagesOf(rounds);
+  return stages[stages.indexOf(round) + 1] ?? null;
+}
+
+export function roundInfo(round: number, rounds?: number[]): { name: string; blurb: string; label: string } {
   if (round === CLOSING_ROUND) return { name: FINALE.name, blurb: FINALE.blurb, label: 'Closing' };
   const r = ROUNDS[round];
-  return { name: r.name, blurb: r.blurb, label: `Round ${r.num} of 3` };
+  const chosen = normalizeRounds(rounds);
+  const pos = chosen.indexOf(round);
+  return { name: r.name, blurb: r.blurb, label: `Round ${pos >= 0 ? pos + 1 : r.num} of ${chosen.length}` };
 }
 
 export function questionPool(round: number): string[] {
@@ -96,12 +120,15 @@ export function questionPool(round: number): string[] {
 export function newGameState(
   length: GameLength,
   players: [Player, Player | null],
+  rounds: number[] = ALL_ROUNDS,
 ): RoomState {
+  const chosen = normalizeRounds(rounds);
   return {
     phase: 'lobby',
     length,
     players,
-    round: 0,
+    rounds: chosen,
+    round: chosen[0],
     deck: [],
     idx: 0,
     turn: 0,
@@ -188,7 +215,7 @@ export function applyAction(
       if (!local && seat !== 0) return fail('not_host');
       if (!s.players[1]) return fail('waiting_for_player');
       const turn: Seat = rng() < 0.5 ? 0 : 1;
-      return ok({ ...startRound(s, 0, rng), turn, kept: [], discarded: [] });
+      return ok({ ...startRound(s, stagesOf(s.rounds)[0], rng), turn, kept: [], discarded: [] });
     }
 
     case 'startRound': {
@@ -199,7 +226,11 @@ export function applyAction(
     case 'nextRound': {
       // `round` is the round the client saw end; once we are past it, a repeat is a no-op.
       const seen = action.round ?? s.round;
-      if (s.phase === 'roundEnd' && seen === s.round) return ok(startRound(s, s.round + 1, rng));
+      if (s.phase === 'roundEnd' && seen === s.round) {
+        const next = nextStage(s.round, s.rounds);
+        if (next === null) return fail('wrong_phase');
+        return ok(startRound(s, next, rng));
+      }
       if (s.round > seen || (action.round === undefined && s.phase === 'roundIntro')) return noop(s);
       return fail('wrong_phase');
     }
@@ -297,6 +328,8 @@ export type PublicState = {
   passes: [number, number];
   kept: string[];
   rematch: string | null;
+  /** The rounds chosen for this game (the closing always follows). */
+  rounds: number[];
 };
 
 export function toPublic(
@@ -323,5 +356,6 @@ export function toPublic(
     passes: s.passes,
     kept: s.kept,
     rematch: s.rematch,
+    rounds: normalizeRounds(s.rounds),
   };
 }

@@ -132,7 +132,8 @@ All endpoints return `{ ok: true, … }` or `{ ok: false, error }`. Mutations ta
 | Wildcard "Skip" | Either player, unlimited, no turn change, no replacement. |
 | Play again | Creates a linked room with the same names and tokens. The other player sees "A new game is ready" and joins with one tap. |
 | Answerer peeking | The public state omits a card's text until it's revealed. |
-| Extra state fields | `discarded` (questions passed this game) and `rematch` (follow-up room code) were added to `RoomState`. |
+| Choosing rounds | At setup (online and pass-the-phone), players pick any of the three rounds. They always play in game order, and the closing always ends the game. Labels read "Round k of n" for the chosen set, and time estimates scale with it. "Play again" keeps the selection. |
+| Extra state fields | `discarded` (questions passed this game), `rematch` (follow-up room code) and `rounds` (chosen rounds; absent means all three, so older saved games still work) were added to `RoomState`. |
 
 ## Privacy
 

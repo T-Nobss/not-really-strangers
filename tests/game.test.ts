@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CARDS_PER_ROUND, FINALE, ROUNDS, type GameLength } from '@/content/questions';
 import {
-  applyAction, buildDeck, newGameState, seededRng, toPublic,
+  applyAction, buildDeck, newGameState, nextStage, normalizeRounds, roundInfo, seededRng, toPublic,
   type Action, type RoomState, type Seat,
 } from '@/lib/game';
 
@@ -246,5 +246,66 @@ describe('applyAction', () => {
     const flipped = toPublic('ABCDEF', 4, must(s, s.turn, { type: 'flip', idx: 0 }));
     expect(flipped.card).toEqual(s.deck[0]);
     expect(pub.total).toBe(s.deck.length);
+  });
+});
+
+describe('choosing rounds', () => {
+  /** Plays a whole game and returns the stages in the order they were played. */
+  function playAll(rounds: number[]) {
+    let s = newGameState('short', [P('A'), P('B')], rounds);
+    s = must(s, 0, { type: 'start' });
+    const stages: number[] = [];
+    for (let guard = 0; s.phase !== 'ended' && guard < 500; guard++) {
+      if (s.phase === 'roundIntro') { stages.push(s.round); s = must(s, 1, { type: 'startRound' }); }
+      else if (s.phase === 'roundEnd') s = must(s, 0, { type: 'nextRound', round: s.round });
+      else {
+        const card = s.deck[s.idx];
+        s = must(s, s.turn, { type: 'flip', idx: s.idx });
+        if (!card.wc) s = must(s, (1 - s.turn) as Seat, { type: 'done', idx: s.idx });
+        s = must(s, s.turn, { type: 'next', idx: s.idx });
+      }
+    }
+    expect(s.phase).toBe('ended');
+    return stages;
+  }
+
+  it('plays only the chosen rounds, in order, then the closing', () => {
+    expect(playAll([2])).toEqual([2, 3]);
+    expect(playAll([0, 2])).toEqual([0, 2, 3]);
+    expect(playAll([2, 0])).toEqual([0, 2, 3]); // always in game order
+    expect(playAll([0, 1, 2])).toEqual([0, 1, 2, 3]);
+  });
+
+  it('decks come from the chosen round', () => {
+    let s = newGameState('short', [P('A'), P('B')], [1]);
+    s = must(s, 0, { type: 'start' });
+    expect(s.round).toBe(1);
+    for (const c of s.deck) expect([...ROUNDS[1].questions, ...ROUNDS[1].wildcards]).toContain(c.t);
+  });
+
+  it('normalizes bad selections to all three', () => {
+    expect(normalizeRounds(undefined)).toEqual([0, 1, 2]);
+    expect(normalizeRounds([])).toEqual([0, 1, 2]);
+    expect(normalizeRounds(['x', 7, 3])).toEqual([0, 1, 2]);
+    expect(normalizeRounds([2, 2, 0, 3])).toEqual([0, 2]);
+  });
+
+  it('labels rounds by position in the selection', () => {
+    expect(roundInfo(2, [2]).label).toBe('Round 1 of 1');
+    expect(roundInfo(2, [0, 2]).label).toBe('Round 2 of 2');
+    expect(roundInfo(1).label).toBe('Round 2 of 3');
+    expect(roundInfo(3, [1]).label).toBe('Closing');
+    expect(nextStage(0, [0, 2])).toBe(2);
+    expect(nextStage(2, [0, 2])).toBe(3);
+    expect(nextStage(3, [0, 2])).toBeNull();
+  });
+
+  it('games saved before this feature (no rounds field) still play all three', () => {
+    let s = newGameState('short', [P('A'), P('B')]);
+    delete s.rounds;
+    s = must(s, 0, { type: 'start' });
+    expect(s.round).toBe(0);
+    expect(toPublic('X', 1, s).rounds).toEqual([0, 1, 2]);
+    expect(nextStage(0, s.rounds)).toBe(1);
   });
 });
